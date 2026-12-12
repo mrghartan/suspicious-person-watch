@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Suspicious person watch</title>
+<meta name="claude:search" content="A browser-based security camera console that detects people in a webcam feed or video file and raises alerts for loitering, entering a drawn restricted zone, crowding and presence during quiet hours. The person loads a source, draws a zone and tunes the rules while an event log collects snapshots. Dark control-room look with boxes over the video, like a CCTV monitoring dashboard or intrusion detection panel.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0a2540;--panel:#0f3157;--line:#1f4a78;--ink:#f3f8ff;--dim:#a9c4e0;--sky:#8fd3ff;--pink:#ff5c8a;--amber:#ffc857}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+h1,h2{margin:0;line-height:1.05}
+button,input,select{font:inherit;color:inherit}
+button{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-weight:600}
+button:hover{border-color:var(--sky)}button.go{background:var(--sky);color:#0a2540;border-color:var(--sky)}button.on{background:var(--pink);border-color:var(--pink);color:#fff}
+:focus-visible{outline:3px solid var(--sky);outline-offset:2px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 16px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{border-bottom:1px solid var(--line)}
+header .wrap{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between;padding-block:18px}
+header h1{font-weight:300;font-size:clamp(30px,5vw,46px)}
+#status{display:flex;align-items:center;gap:8px;color:var(--dim)}
+#dot{width:12px;height:12px;border-radius:50%;background:var(--amber)}
+#dot.live{background:var(--sky);box-shadow:0 0 0 4px #8fd3ff33}#dot.alarm{background:var(--pink);box-shadow:0 0 0 6px #ff5c8a44}
+</style>
+<header><div class="wrap">
+<h1>Suspicious person watch</h1>
+<div id="status" role="status"><span id="dot"></span><span id="stext">Loading detection model…</span></div>
+</div></header>
+
+<style>
+main.wrap{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:20px;padding-block:20px}
+@media(max-width:900px){main.wrap{grid-template-columns:minmax(0,1fr)}}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+#stage{position:relative;background:#06182b;border:1px solid var(--line);border-radius:14px;overflow:hidden;aspect-ratio:16/9;display:grid;place-items:center}
+#stage video,#stage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#stage canvas{cursor:default}#stage.drawing canvas{cursor:crosshair}
+#empty{position:relative;z-index:1;text-align:center;padding:24px;color:var(--dim);max-width:440px}
+#empty b{display:block;color:var(--ink);font-size:20px;margin-bottom:6px}
+#prog{height:6px;background:var(--line);border-radius:3px;margin-top:14px;overflow:hidden}#prog i{display:block;height:100%;width:0;background:var(--sky)}
+#note{min-height:24px;margin-top:10px;color:var(--amber);font-size:15px}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:14px}
+.stats div{background:var(--panel);border-radius:12px;padding:12px 14px}
+.stats b{display:block;font-size:clamp(26px,4vw,38px);font-weight:300;line-height:1.1}
+.stats span{color:var(--dim);font-size:14px}
+#sAlerts{color:var(--pink)}
+@media(max-width:520px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+<main class="wrap">
+<section>
+<div class="bar">
+<button id="cam" class="go" disabled>Use camera</button>
+<button id="flip" hidden>Switch camera</button>
+<label><button id="fileBtn" type="button" disabled>Open video file</button><input id="file" type="file" accept="video/*" hidden></label>
+<button id="pause" disabled>Pause</button>
+<button id="zoneBtn" disabled>Draw restricted zone</button>
+<button id="zoneClr" disabled>Clear zone</button>
+</div>
+<div id="stage">
+<video id="vid" playsinline muted></video>
+<canvas id="ov"></canvas>
+<div id="empty"><b>No source yet</b>Start the camera or open a recorded clip. People are boxed and tracked; alerts fire on behaviour, never on how someone looks.<div id="prog"><i id="bar"></i></div></div>
+</div>
+<div id="note"></div>
+<div class="stats">
+<div><b id="sNow">0</b><span>people in view</span></div>
+<div><b id="sAlerts">0</b><span>alerts</span></div>
+<div><b id="sDwell">0s</b><span>longest stay</span></div>
+<div><b id="sFps">–</b><span>detections / sec</span></div>
+</div>
+</section>
+
+<style>
+aside{display:grid;gap:16px;align-content:start}
+.card{background:var(--panel);border-radius:14px;padding:16px}
+.card h2{font-size:20px;font-weight:600;margin-bottom:10px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;margin-bottom:12px}
+.row label{color:var(--dim);font-size:15px}.row output{font-weight:600}
+.row input[type=range]{grid-column:1/-1;width:100%;accent-color:var(--sky);height:28px}
+.hrs{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.hrs input[type=time]{background:#0a2540;border:1px solid var(--line);border-radius:8px;padding:8px;font-size:16px}
+.chk{display:flex;gap:10px;align-items:center;min-height:44px;cursor:pointer}.chk input{width:20px;height:20px;accent-color:var(--pink)}
+#log{list-style:none;margin:0;padding:0;display:grid;gap:8px;max-height:460px;overflow:auto}
+#log li{display:grid;grid-template-columns:96px minmax(0,1fr);gap:10px;align-items:center;background:#0a2540;border-radius:10px;padding:8px;border-left:4px solid var(--pink)}
+#log li.loiter{border-color:var(--amber)}#log li.crowd,#log li.hours{border-color:var(--sky)}
+#log img{width:96px;border-radius:6px;display:block}
+#log b{display:block}#log small{color:var(--dim)}
+.lh{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
+.lh button{min-height:36px;padding:0 12px;font-size:14px}
+.muted{color:var(--dim);font-size:15px;margin:0}
+</style>
+<aside>
+<div class="card">
+<h2>Alert rules</h2>
+<div class="row"><label for="rLoit">Loitering after</label><output id="oLoit"></output><input id="rLoit" type="range" min="5" max="300" step="5"></div>
+<div class="row"><label for="rCrowd">Crowd alert above</label><output id="oCrowd"></output><input id="rCrowd" type="range" min="2" max="20"></div>
+<div class="row"><label for="rConf">Detection confidence</label><output id="oConf"></output><input id="rConf" type="range" min="30" max="90" step="5"></div>
+<label class="chk"><input id="cHrs" type="checkbox"> Alert on anyone during quiet hours</label>
+<div class="hrs"><input id="hFrom" type="time" aria-label="Quiet hours start"> to <input id="hTo" type="time" aria-label="Quiet hours end"></div>
+<label class="chk"><input id="cBeep" type="checkbox"> Beep on alert</label>
+</div>
+<div class="card">
+<div class="lh"><h2>Event log</h2><span><button id="copy">Copy</button> <button id="clr">Clear</button></span></div>
+<ul id="log"></ul>
+<p class="muted" id="logEmpty">Alerts appear here with a snapshot of the moment.</p>
+</div>
+</aside>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const vid=$('vid'),ov=$('ov'),ctx=ov.getContext('2d'),stage=$('stage');
+const REMOTE='https://cdn.jsdelivr.net/npm/node-red-contrib-tfjs-coco-ssd@1.0.6/models/coco-ssd/model.json';
+const S={loit:30,crowd:4,conf:55,hrs:false,from:'22:00',to:'06:00',beep:false,zone:null};
+try{Object.assign(S,JSON.parse(localStorage.getItem('spw')||'{}'))}catch(e){}
+const save=()=>{try{localStorage.setItem('spw',JSON.stringify(S))}catch(e){}};
+let model=null,running=false,paused=false,busy=false,tracks=[],nextId=1,alerts=0,events=[],lastCrowd=0,frames=0,fpsT=performance.now(),drawing=null,audio=null;
+
+function status(t,c){$('stext').textContent=t;$('dot').className=c||''}
+function note(t){$('note').textContent=t||''}
+
+// ---- settings ----
+const bind=(id,key,fmt,num=true)=>{const el=$(id),o=$('o'+id.slice(1));el.value=S[key];const upd=()=>{S[key]=num?+el.value:el.value;if(o)o.textContent=fmt(S[key]);save()};el.addEventListener('input',upd);upd()};
+bind('rLoit','loit',v=>v+' s');bind('rCrowd','crowd',v=>v+' people');bind('rConf','conf',v=>v+'%');
+bind('hFrom','from',v=>v,false);bind('hTo','to',v=>v,false);
+$('cHrs').checked=S.hrs;$('cHrs').onchange=e=>{S.hrs=e.target.checked;save()};
+$('cBeep').checked=S.beep;$('cBeep').onchange=e=>{S.beep=e.target.checked;save();if(S.beep&&!audio){try{audio=new AudioContext()}catch(_){}}};
+
+// ---- model ----
+const TOTAL=23.7e6;
+function prog(got){const p=Math.min(1,got/TOTAL);$('bar').style.width=(p*100).toFixed(0)+'%';status(`Loading detection model… ${(got/1e6).toFixed(1)} of 23.7 MB`)}
+async function loadLocal(){
+  const m=await (await fetch('model/model.json')).json();
+  const specs=[],parts=[];let got=0;
+  for(const g of m.weightsManifest){specs.push(...g.weights);
+    for(const p of g.paths){
+      const r=await fetch('model/'+p);if(!r.ok)throw new Error(p);
+      const rd=r.body.getReader(),ch=[];for(;;){const{done,value}=await rd.read();if(done)break;ch.push(value);got+=value.length;prog(got)}
+      const txt=new TextDecoder().decode(await new Blob(ch).arrayBuffer()),bin=atob(txt),u=new Uint8Array(bin.length);
+      for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);parts.push(u)}}
+  const all=await new Blob(parts).arrayBuffer();
+  return tf.loadGraphModel(tf.io.fromMemory({modelTopology:m.modelTopology,weightSpecs:specs,weightData:all}));
+}
+async function load(){
+  if(location.protocol!=='file:'){try{model=await loadLocal()}catch(e){console.warn('local model failed',e)}}
+  if(!model){try{model=await tf.loadGraphModel(REMOTE,{onProgress:p=>prog(p*TOTAL)})}catch(e){console.warn('remote model failed',e)}}
+  if(!model){status('Model failed to load','alarm');note('Could not load the detection model. Check your connection and reload.');return}
+  status('Warming up…');
+  const z=tf.zeros([1,240,320,3],'int32');const r=await model.executeAsync(z);tf.dispose([z,r]);
+  $('prog').style.display='none';
+  status('Ready: pick a source');
+  for(const b of ['cam','fileBtn'])$(b).disabled=false;
+}
+
+async function detect(){
+  const t=tf.tidy(()=>tf.browser.fromPixels(vid).expandDims(0));
+  const H=vid.videoHeight,W=vid.videoWidth;
+  const res=await model.executeAsync(t);
+  const sc=res[0].dataSync(),bx=res[1].dataSync(),n=res[0].shape[1],nc=res[0].shape[2];
+  tf.dispose([t,res]);
+  const min=S.conf/100,cand=[];
+  for(let i=0;i<n;i++){
+    let best=-1,bi=-1;for(let j=0;j<nc;j++)if(sc[i*nc+j]>best){best=sc[i*nc+j];bi=j}
+    if(bi===0&&best>=min){const y1=bx[i*4]*H,x1=bx[i*4+1]*W,y2=bx[i*4+2]*H,x2=bx[i*4+3]*W;cand.push({x:x1,y:y1,w:x2-x1,h:y2-y1,s:best})}
+  }
+  cand.sort((a,b)=>b.s-a.s);
+  const keep=[];for(const c of cand)if(keep.every(k=>iou(k,c)<0.5))keep.push(c);
+  return keep.slice(0,30);
+}
+function iou(a,b){const x=Math.max(0,Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x)),y=Math.max(0,Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y)),i=x*y;return i/(a.w*a.h+b.w*b.h-i||1)}
+
+// ---- tracking ----
+function track(dets,now){
+  const used=new Set();
+  for(const t of tracks){
+    let bi=-1,bs=0.2;
+    dets.forEach((d,i)=>{if(used.has(i))return;const s=iou(t.box,d);if(s>bs){bs=s;bi=i}});
+    if(bi<0){const cx=t.box.x+t.box.w/2,cy=t.box.y+t.box.h/2;let bd=t.box.w*0.8;dets.forEach((d,i)=>{if(used.has(i))return;const dd=Math.hypot(d.x+d.w/2-cx,d.y+d.h/2-cy);if(dd<bd){bd=dd;bi=i}})}
+    if(bi>=0){used.add(bi);t.box=dets[bi];t.last=now;t.seen=true}else t.seen=false;
+  }
+  dets.forEach((d,i)=>{if(!used.has(i))tracks.push({id:nextId++,box:d,first:now,last:now,seen:true,fired:{}})});
+  tracks=tracks.filter(t=>now-t.last<2000);
+}
+function inZone(b){if(!S.zone)return false;const W=vid.videoWidth,H=vid.videoHeight,z=S.zone,fx=(b.x+b.w/2)/W,fy=(b.y+b.h)/H;return fx>=z.x&&fx<=z.x+z.w&&fy>=z.y&&fy<=z.y+z.h}
+function quiet(){if(!S.hrs)return false;const d=new Date(),m=d.getHours()*60+d.getMinutes(),p=s=>{const[a,b]=s.split(':').map(Number);return a*60+b},f=p(S.from),t=p(S.to);return f<=t?m>=f&&m<t:m>=f||m<t}
+
+function rules(now){
+  const vis=tracks.filter(t=>t.seen);
+  for(const t of vis){
+    const dwell=(now-t.first)/1000;t.state='ok';
+    if(dwell>=S.loit){t.state='loiter';fire(t,'loiter',`Person #${t.id} loitering`,`In view for ${Math.round(dwell)} s`)}
+    if(inZone(t.box)){t.state='zone';fire(t,'zone',`Person #${t.id} entered restricted zone`,'Feet inside the marked area')}
+    if(quiet())fire(t,'hours',`Person #${t.id} seen during quiet hours`,`Quiet hours ${S.from}–${S.to}`);
+  }
+  if(vis.length>S.crowd&&now-lastCrowd>30000){lastCrowd=now;fire(null,'crowd',`${vis.length} people gathered`,`Limit is ${S.crowd}`)}
+  $('sNow').textContent=vis.length;
+  $('sDwell').textContent=vis.length?Math.round(Math.max(...vis.map(t=>now-t.first))/1000)+'s':'0s';
+  const alarm=vis.some(t=>t.state!=='ok');
+  status(paused?'Paused':alarm?'Alert: check the feed':'Watching',paused?'':alarm?'alarm':'live');
+}
+
+function fire(t,type,title,detail){
+  if(t){if(t.fired[type])return;t.fired[type]=1}
+  alerts++;$('sAlerts').textContent=alerts;
+  const c=document.createElement('canvas'),W=vid.videoWidth,H=vid.videoHeight,k=192/W;c.width=192;c.height=Math.round(H*k);
+  const g=c.getContext('2d');g.drawImage(vid,0,0,c.width,c.height);
+  if(t){g.strokeStyle=type==='loiter'?'#ffc857':'#ff5c8a';g.lineWidth=3;g.strokeRect(t.box.x*k,t.box.y*k,t.box.w*k,t.box.h*k)}
+  const ev={type,title,detail,time:new Date().toLocaleTimeString(),img:c.toDataURL('image/jpeg',0.7)};
+  events.unshift(ev);if(events.length>100)events.pop();
+  renderLog();beep();
+}
+function renderLog(){
+  const ul=$('log');ul.textContent='';
+  for(const e of events){
+    const li=document.createElement('li');li.className=e.type;
+    const im=new Image();im.src=e.img;im.alt='';
+    const d=document.createElement('div'),b=document.createElement('b'),s=document.createElement('small');
+    b.textContent=e.title;s.textContent=e.time+' · '+e.detail;d.append(b,s);li.append(im,d);ul.append(li);
+  }
+  $('logEmpty').style.display=events.length?'none':'';
+}
+function beep(){if(!S.beep||!audio)return;try{const o=audio.createOscillator(),g=audio.createGain();o.frequency.value=880;g.gain.value=0.08;o.connect(g).connect(audio.destination);o.start();o.stop(audio.currentTime+0.18)}catch(e){}}
+
+// ---- drawing ----
+function draw(){
+  const W=vid.videoWidth,H=vid.videoHeight;if(!W)return;
+  if(ov.width!==W){ov.width=W;ov.height=H}
+  ctx.clearRect(0,0,W,H);const lw=Math.max(2,W/320);
+  const z=drawing||S.zone;
+  if(z){ctx.fillStyle='#ff5c8a22';ctx.strokeStyle='#ff5c8a';ctx.lineWidth=lw;ctx.setLineDash([lw*4,lw*3]);ctx.fillRect(z.x*W,z.y*H,z.w*W,z.h*H);ctx.strokeRect(z.x*W,z.y*H,z.w*W,z.h*H);ctx.setLineDash([]);
+    ctx.fillStyle='#ff5c8a';ctx.font=`600 ${lw*7}px Hanken Grotesk,sans-serif`;ctx.fillText('Restricted',z.x*W+lw*3,z.y*H+lw*9)}
+  const now=performance.now();
+  for(const t of tracks){if(!t.seen)continue;const b=t.box,col=t.state==='zone'?'#ff5c8a':t.state==='loiter'?'#ffc857':'#8fd3ff';
+    ctx.strokeStyle=col;ctx.lineWidth=lw;ctx.strokeRect(b.x,b.y,b.w,b.h);
+    const lab=`#${t.id} · ${Math.round((now-t.first)/1000)}s`;ctx.font=`600 ${lw*7}px Hanken Grotesk,sans-serif`;
+    const tw=ctx.measureText(lab).width+lw*6,th=lw*10,ty=Math.max(0,b.y-th);
+    ctx.fillStyle=col;ctx.fillRect(b.x,ty,tw,th);ctx.fillStyle='#0a2540';ctx.fillText(lab,b.x+lw*3,ty+th-lw*3)}
+}
+
+async function loop(){
+  if(!running)return;
+  if(!paused&&!busy&&vid.readyState>=2&&!vid.ended){
+    busy=true;
+    try{const d=await detect(),now=performance.now();track(d,now);rules(now);frames++}catch(e){console.error(e)}
+    busy=false;
+    const n=performance.now();if(n-fpsT>1000){$('sFps').textContent=(frames*1000/(n-fpsT)).toFixed(1);frames=0;fpsT=n}
+  }
+  draw();requestAnimationFrame(loop);
+}
+
+function start(){
+  $('empty').style.display='none';
+  for(const b of ['pause','zoneBtn','zoneClr'])$(b).disabled=false;
+  tracks=[];if(!running){running=true;loop()}
+}
+
+// ---- sources ----
+let facing='environment';
+async function openCam(){
+  note('');
+  if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+    note(location.protocol==='file:'?'This file was opened from your phone storage, where Chrome blocks the camera. Open it from an https:// link instead.':'This browser blocks the camera here. Open the page from an https:// link in Chrome.');return}
+  if(vid.srcObject)vid.srcObject.getTracks().forEach(t=>t.stop());
+  try{
+    const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing},width:{ideal:1280},height:{ideal:720}},audio:false});
+    vid.removeAttribute('src');vid.srcObject=st;vid.loop=false;await vid.play();start();$('flip').hidden=false;
+  }catch(e){
+    const n=e&&e.name;
+    note(n==='NotAllowedError'||n==='SecurityError'?(location.hostname.endsWith('claude.ai')||window.top!==window?'The Claude app does not let pages use the camera. Open the HTML file from an https:// link in Chrome, or use "Open video file".':'Camera permission was denied. In Chrome tap the icon left of the address, then Permissions, Camera, Allow. Also check Android Settings, Apps, Chrome, Permissions, Camera.')
+      :n==='NotFoundError'?'No camera was found on this device.':n==='NotReadableError'?'Another app is using the camera. Close it and try again.':'Camera could not start: '+(n||e));
+  }
+}
+$('cam').onclick=openCam;
+$('flip').onclick=()=>{facing=facing==='environment'?'user':'environment';openCam()};
+$('fileBtn').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;note('');
+  if(vid.srcObject){vid.srcObject.getTracks().forEach(t=>t.stop());vid.srcObject=null}
+  vid.src=URL.createObjectURL(f);vid.loop=true;
+  try{await vid.play()}catch(_){}
+  start();
+};
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Resume':'Pause';paused?vid.pause():vid.play().catch(()=>{});if(paused)status('Paused')};
+
+// ---- zone drawing ----
+$('zoneBtn').onclick=()=>{const on=!stage.classList.contains('drawing');stage.classList.toggle('drawing',on);$('zoneBtn').classList.toggle('on',on);$('zoneBtn').textContent=on?'Drag on the video…':'Draw restricted zone'};
+$('zoneClr').onclick=()=>{S.zone=null;save();tracks.forEach(t=>delete t.fired.zone)};
+function pt(e){const r=ov.getBoundingClientRect(),W=vid.videoWidth,H=vid.videoHeight,s=Math.min(r.width/W,r.height/H),ox=(r.width-W*s)/2,oy=(r.height-H*s)/2;
+  return{x:Math.min(1,Math.max(0,(e.clientX-r.left-ox)/(W*s))),y:Math.min(1,Math.max(0,(e.clientY-r.top-oy)/(H*s)))}}
+let p0=null;
+ov.addEventListener('pointerdown',e=>{if(!stage.classList.contains('drawing')||!vid.videoWidth)return;p0=pt(e);ov.setPointerCapture(e.pointerId)});
+ov.addEventListener('pointermove',e=>{if(!p0)return;const p=pt(e);drawing={x:Math.min(p0.x,p.x),y:Math.min(p0.y,p.y),w:Math.abs(p.x-p0.x),h:Math.abs(p.y-p0.y)};if(paused)draw()});
+ov.addEventListener('pointerup',()=>{if(!p0)return;p0=null;if(drawing&&drawing.w>0.02&&drawing.h>0.02){S.zone=drawing;save();tracks.forEach(t=>delete t.fired.zone)}drawing=null;$('zoneBtn').click()});
+
+// ---- log ----
+$('copy').onclick=async()=>{const txt=events.map(e=>`${e.time}\t${e.title}\t${e.detail}`).join('\n')||'No events';try{await navigator.clipboard.writeText(txt);$('copy').textContent='Copied'}catch(e){$('copy').textContent='Copy blocked'}setTimeout(()=>$('copy').textContent='Copy',1500)};
+$('clr').onclick=()=>{events=[];alerts=0;$('sAlerts').textContent=0;renderLog()};
+
+load();
+}
+</script>
+</body>
+</html>
