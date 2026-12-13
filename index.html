@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Suspicious person watch</title>
-<meta name="claude:search" content="A browser-based security camera console that detects people in a webcam feed or video file and raises alerts for loitering, entering a drawn restricted zone, crowding and presence during quiet hours. The person loads a source, draws a zone and tunes the rules while an event log collects snapshots. Dark control-room look with boxes over the video, like a CCTV monitoring dashboard or intrusion detection panel.">
+<meta name="claude:search" content="A browser-based security camera console that detects people in a webcam feed or video file and recognises familiar faces the owner enrols from photos, and raises alerts for unknown people loitering, entering a drawn restricted zone, crowding and presence during quiet hours. The person loads a source, draws a zone and tunes the rules while an event log collects snapshots. Dark control-room look with boxes over the video, like a CCTV monitoring dashboard or intrusion detection panel.">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600;700&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:dark;--bg:#0a2540;--panel:#0f3157;--line:#1f4a78;--ink:#f3f8ff;--dim:#a9c4e0;--sky:#8fd3ff;--pink:#ff5c8a;--amber:#ffc857}
+:root{color-scheme:dark;--bg:#0a2540;--panel:#0f3157;--line:#1f4a78;--ink:#f3f8ff;--dim:#a9c4e0;--sky:#8fd3ff;--pink:#ff5c8a;--amber:#ffc857;--green:#5ee6a0}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
 h1,h2{margin:0;line-height:1.05}
@@ -94,6 +94,13 @@ aside{display:grid;gap:16px;align-content:start}
 .lh{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
 .lh button{min-height:36px;padding:0 12px;font-size:14px}
 .muted{color:var(--dim);font-size:15px;margin:0}
+.add{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.add input[type=text]{flex:1 1 140px;min-height:44px;background:#0a2540;border:1px solid var(--line);border-radius:10px;padding:0 12px;font-size:16px}
+#faces{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:8px}
+#faces li{display:grid;grid-template-columns:56px minmax(0,1fr) auto;gap:10px;align-items:center;background:#0a2540;border-radius:10px;padding:8px;border-left:4px solid var(--green)}
+#faces img{width:56px;height:56px;object-fit:cover;border-radius:50%}
+#faces button{min-height:36px;padding:0 12px;font-size:14px}
+#fmsg{min-height:22px;color:var(--amber);font-size:15px;margin:6px 0 0}
 </style>
 <aside>
 <div class="card">
@@ -106,6 +113,15 @@ aside{display:grid;gap:16px;align-content:start}
 <label class="chk"><input id="cBeep" type="checkbox"> Beep on alert</label>
 </div>
 <div class="card">
+<h2>Familiar faces</h2>
+<div class="add"><input id="fName" type="text" placeholder="Name, e.g. Mom" autocomplete="off" aria-label="Person's name">
+<button id="fAdd" type="button" disabled>Add photos</button><input id="fFile" type="file" accept="image/*" multiple hidden></div>
+<label class="chk"><input id="cFam" type="checkbox"> No alerts for familiar faces</label>
+<p id="fmsg" role="status"></p>
+<ul id="faces"></ul>
+<p class="muted" id="fEmpty">Add 2 to 5 clear, front-facing photos per person. Faces are kept only in this browser on this device, never uploaded.</p>
+</div>
+<div class="card">
 <div class="lh"><h2>Event log</h2><span><button id="copy">Copy</button> <button id="clr">Clear</button></span></div>
 <ul id="log"></ul>
 <p class="muted" id="logEmpty">Alerts appear here with a snapshot of the moment.</p>
@@ -113,13 +129,14 @@ aside{display:grid;gap:16px;align-content:start}
 </aside>
 </main>
 
-<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/dist/face-api.js"></script>
 <script>
 {
 const $=id=>document.getElementById(id);
+const tf=faceapi.tf;
 const vid=$('vid'),ov=$('ov'),ctx=ov.getContext('2d'),stage=$('stage');
 const REMOTE='https://cdn.jsdelivr.net/npm/node-red-contrib-tfjs-coco-ssd@1.0.6/models/coco-ssd/model.json';
-const S={loit:30,crowd:4,conf:55,hrs:false,from:'22:00',to:'06:00',beep:false,zone:null};
+const S={fam:true,loit:30,crowd:4,conf:55,hrs:false,from:'22:00',to:'06:00',beep:false,zone:null};
 try{Object.assign(S,JSON.parse(localStorage.getItem('spw')||'{}'))}catch(e){}
 const save=()=>{try{localStorage.setItem('spw',JSON.stringify(S))}catch(e){}};
 let model=null,running=false,paused=false,busy=false,tracks=[],nextId=1,alerts=0,events=[],lastCrowd=0,frames=0,fpsT=performance.now(),drawing=null,audio=null;
@@ -132,7 +149,70 @@ const bind=(id,key,fmt,num=true)=>{const el=$(id),o=$('o'+id.slice(1));el.value=
 bind('rLoit','loit',v=>v+' s');bind('rCrowd','crowd',v=>v+' people');bind('rConf','conf',v=>v+'%');
 bind('hFrom','from',v=>v,false);bind('hTo','to',v=>v,false);
 $('cHrs').checked=S.hrs;$('cHrs').onchange=e=>{S.hrs=e.target.checked;save()};
+$('cFam').checked=S.fam;$('cFam').onchange=e=>{S.fam=e.target.checked;save()};
 $('cBeep').checked=S.beep;$('cBeep').onchange=e=>{S.beep=e.target.checked;save();if(S.beep&&!audio){try{audio=new AudioContext()}catch(_){}}};
+
+// ---- familiar faces ----
+const FREMOTE='https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model';
+let faceOK=false,faces=[];
+try{faces=JSON.parse(localStorage.getItem('spw-faces')||'[]')}catch(e){}
+const saveFaces=()=>{try{localStorage.setItem('spw-faces',JSON.stringify(faces))}catch(e){fmsg('Could not save: browser storage is full or blocked.')}};
+const fmsg=t=>$('fmsg').textContent=t||'';
+const fopts=sz=>new faceapi.TinyFaceDetectorOptions({inputSize:sz,scoreThreshold:0.4});
+async function loadFaceNets(){
+  for(const u of ['face-model',FREMOTE]){
+    try{await faceapi.nets.tinyFaceDetector.loadFromUri(u);await faceapi.nets.faceLandmark68TinyNet.loadFromUri(u);await faceapi.nets.faceRecognitionNet.loadFromUri(u);faceOK=true;break}catch(e){console.warn('face models failed',u,e)}
+  }
+  if(faceOK){$('fAdd').disabled=false}else fmsg('Face recognition could not load here. It works on the GitHub Pages link.');
+}
+function renderFaces(){
+  const ul=$('faces');ul.textContent='';
+  faces.forEach((f,i)=>{
+    const li=document.createElement('li'),im=new Image(),d=document.createElement('div'),b=document.createElement('b'),s=document.createElement('small'),x=document.createElement('button');
+    im.src=f.thumb;im.alt='';b.textContent=f.name;s.textContent=` · ${f.descs.length} photo${f.descs.length>1?'s':''}`;s.style.color='var(--dim)';
+    x.textContent='Remove';x.onclick=()=>{faces.splice(i,1);saveFaces();renderFaces();tracks.forEach(t=>{t.name=null;t.fTry=0})};
+    d.append(b,s);li.append(im,d,x);ul.append(li)});
+  $('fEmpty').style.display=faces.length?'none':'';
+}
+$('fAdd').onclick=()=>{if(!$('fName').value.trim()){fmsg('Type a name first.');$('fName').focus();return}$('fFile').click()};
+$('fFile').onchange=async e=>{
+  const name=$('fName').value.trim(),files=[...e.target.files];e.target.value='';if(!files.length)return;
+  let person=faces.find(f=>f.name.toLowerCase()===name.toLowerCase());
+  let ok=0,bad=0;
+  for(const [n,file] of files.entries()){
+    fmsg(`Reading photo ${n+1} of ${files.length}…`);
+    const url=URL.createObjectURL(file),img=new Image();img.src=url;
+    try{await img.decode();
+      const r=await faceapi.detectSingleFace(img,fopts(416)).withFaceLandmarks(true).withFaceDescriptor();
+      if(!r){bad++;continue}
+      const bx=r.detection.box,c=document.createElement('canvas');c.width=c.height=96;
+      const m=Math.max(bx.width,bx.height)*1.3,cx=bx.x+bx.width/2,cy=bx.y+bx.height/2;
+      c.getContext('2d').drawImage(img,cx-m/2,cy-m/2,m,m,0,0,96,96);
+      if(!person){person={name,thumb:c.toDataURL('image/jpeg',0.8),descs:[]};faces.push(person)}
+      person.descs.push(Array.from(r.descriptor,v=>+v.toFixed(4)));ok++;
+    }catch(err){console.warn(err);bad++}finally{URL.revokeObjectURL(url)}
+  }
+  saveFaces();renderFaces();$('fName').value='';
+  tracks.forEach(t=>{if(!t.name)t.fTry=0});
+  fmsg(ok?`Added ${ok} photo${ok>1?'s':''} for ${name}.`+(bad?` ${bad} had no clear face.`:''):'No clear face found. Use a well-lit, front-facing photo.');
+};
+function match(desc){
+  let best=null,bd=0.5;
+  for(const f of faces)for(const d of f.descs){let s=0;for(let i=0;i<128;i++){const q=d[i]-desc[i];s+=q*q}const dist=Math.sqrt(s);if(dist<bd){bd=dist;best=f.name}}
+  return best;
+}
+const crop=document.createElement('canvas');
+async function checkFace(now){
+  if(!faceOK||!faces.length)return;
+  const t=tracks.filter(t=>t.seen&&now-(t.fTry||0)>(t.name?4000:900)).sort((a,b)=>(a.fTry||0)-(b.fTry||0))[0];
+  if(!t)return;t.fTry=now;
+  const b=t.box,h=Math.min(b.h,b.w*1.6)*0.6,k=Math.min(1,320/b.w);
+  crop.width=Math.max(1,Math.round(b.w*k));crop.height=Math.max(1,Math.round(h*k));
+  crop.getContext('2d').drawImage(vid,b.x,b.y,b.w,h,0,0,crop.width,crop.height);
+  const r=await faceapi.detectSingleFace(crop,fopts(224)).withFaceLandmarks(true).withFaceDescriptor();
+  if(!r)return;
+  t.name=match(r.descriptor);
+}
 
 // ---- model ----
 const TOTAL=23.7e6;
@@ -158,6 +238,7 @@ async function load(){
   $('prog').style.display='none';
   status('Ready: pick a source');
   for(const b of ['cam','fileBtn'])$(b).disabled=false;
+  loadFaceNets();
 }
 
 async function detect(){
@@ -196,14 +277,16 @@ function rules(now){
   const vis=tracks.filter(t=>t.seen);
   for(const t of vis){
     const dwell=(now-t.first)/1000;t.state='ok';
-    if(dwell>=S.loit){t.state='loiter';fire(t,'loiter',`Person #${t.id} loitering`,`In view for ${Math.round(dwell)} s`)}
-    if(inZone(t.box)){t.state='zone';fire(t,'zone',`Person #${t.id} entered restricted zone`,'Feet inside the marked area')}
-    if(quiet())fire(t,'hours',`Person #${t.id} seen during quiet hours`,`Quiet hours ${S.from}–${S.to}`);
+    if(t.name&&S.fam){t.state='fam';continue}
+    const who=t.name||`Unknown person #${t.id}`;
+    if(dwell>=S.loit){t.state='loiter';fire(t,'loiter',`${who} loitering`,`In view for ${Math.round(dwell)} s`)}
+    if(inZone(t.box)){t.state='zone';fire(t,'zone',`${who} entered restricted zone`,'Feet inside the marked area')}
+    if(quiet())fire(t,'hours',`${who} seen during quiet hours`,`Quiet hours ${S.from}–${S.to}`);
   }
   if(vis.length>S.crowd&&now-lastCrowd>30000){lastCrowd=now;fire(null,'crowd',`${vis.length} people gathered`,`Limit is ${S.crowd}`)}
   $('sNow').textContent=vis.length;
   $('sDwell').textContent=vis.length?Math.round(Math.max(...vis.map(t=>now-t.first))/1000)+'s':'0s';
-  const alarm=vis.some(t=>t.state!=='ok');
+  const alarm=vis.some(t=>t.state==='loiter'||t.state==='zone');
   status(paused?'Paused':alarm?'Alert: check the feed':'Watching',paused?'':alarm?'alarm':'live');
 }
 
@@ -238,9 +321,9 @@ function draw(){
   if(z){ctx.fillStyle='#ff5c8a22';ctx.strokeStyle='#ff5c8a';ctx.lineWidth=lw;ctx.setLineDash([lw*4,lw*3]);ctx.fillRect(z.x*W,z.y*H,z.w*W,z.h*H);ctx.strokeRect(z.x*W,z.y*H,z.w*W,z.h*H);ctx.setLineDash([]);
     ctx.fillStyle='#ff5c8a';ctx.font=`600 ${lw*7}px Hanken Grotesk,sans-serif`;ctx.fillText('Restricted',z.x*W+lw*3,z.y*H+lw*9)}
   const now=performance.now();
-  for(const t of tracks){if(!t.seen)continue;const b=t.box,col=t.state==='zone'?'#ff5c8a':t.state==='loiter'?'#ffc857':'#8fd3ff';
+  for(const t of tracks){if(!t.seen)continue;const b=t.box;const col=t.state==='fam'?'#5ee6a0':t.state==='zone'?'#ff5c8a':t.state==='loiter'?'#ffc857':'#8fd3ff';
     ctx.strokeStyle=col;ctx.lineWidth=lw;ctx.strokeRect(b.x,b.y,b.w,b.h);
-    const lab=`#${t.id} · ${Math.round((now-t.first)/1000)}s`;ctx.font=`600 ${lw*7}px Hanken Grotesk,sans-serif`;
+    const lab=`${t.name||'#'+t.id} · ${Math.round((now-t.first)/1000)}s`;ctx.font=`600 ${lw*7}px Hanken Grotesk,sans-serif`;
     const tw=ctx.measureText(lab).width+lw*6,th=lw*10,ty=Math.max(0,b.y-th);
     ctx.fillStyle=col;ctx.fillRect(b.x,ty,tw,th);ctx.fillStyle='#0a2540';ctx.fillText(lab,b.x+lw*3,ty+th-lw*3)}
 }
@@ -249,7 +332,7 @@ async function loop(){
   if(!running)return;
   if(!paused&&!busy&&vid.readyState>=2&&!vid.ended){
     busy=true;
-    try{const d=await detect(),now=performance.now();track(d,now);rules(now);frames++}catch(e){console.error(e)}
+    try{const d=await detect(),now=performance.now();track(d,now);await checkFace(now);rules(now);frames++}catch(e){console.error(e)}
     busy=false;
     const n=performance.now();if(n-fpsT>1000){$('sFps').textContent=(frames*1000/(n-fpsT)).toFixed(1);frames=0;fpsT=n}
   }
@@ -304,6 +387,7 @@ ov.addEventListener('pointerup',()=>{if(!p0)return;p0=null;if(drawing&&drawing.w
 $('copy').onclick=async()=>{const txt=events.map(e=>`${e.time}\t${e.title}\t${e.detail}`).join('\n')||'No events';try{await navigator.clipboard.writeText(txt);$('copy').textContent='Copied'}catch(e){$('copy').textContent='Copy blocked'}setTimeout(()=>$('copy').textContent='Copy',1500)};
 $('clr').onclick=()=>{events=[];alerts=0;$('sAlerts').textContent=0;renderLog()};
 
+renderFaces();
 load();
 }
 </script>
