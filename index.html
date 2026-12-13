@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Suspicious person watch</title>
-<meta name="claude:search" content="A browser-based security camera console that detects people in a webcam feed or video file and recognises familiar faces the owner enrols from photos, and raises alerts for unknown people loitering, entering a drawn restricted zone, crowding and presence during quiet hours. The person loads a source, draws a zone and tunes the rules while an event log collects snapshots. Dark control-room look with boxes over the video, like a CCTV monitoring dashboard or intrusion detection panel.">
+<meta name="claude:search" content="A browser-based security camera console that detects people in a webcam feed or video file and recognises familiar faces the owner enrols from photos, sends phone or push notifications when rules trigger, and raises alerts for unknown people loitering, entering a drawn restricted zone, crowding and presence during quiet hours. The person loads a source, draws a zone and tunes the rules while an event log collects snapshots. Dark control-room look with boxes over the video, like a CCTV monitoring dashboard or intrusion detection panel.">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -88,7 +88,7 @@ aside{display:grid;gap:16px;align-content:start}
 .chk{display:flex;gap:10px;align-items:center;min-height:44px;cursor:pointer}.chk input{width:20px;height:20px;accent-color:var(--pink)}
 #log{list-style:none;margin:0;padding:0;display:grid;gap:8px;max-height:460px;overflow:auto}
 #log li{display:grid;grid-template-columns:96px minmax(0,1fr);gap:10px;align-items:center;background:#0a2540;border-radius:10px;padding:8px;border-left:4px solid var(--pink)}
-#log li.loiter{border-color:var(--amber)}#log li.crowd,#log li.hours{border-color:var(--sky)}
+#log li.loiter{border-color:var(--amber)}#log li.unknown{border-color:var(--dim)}#log li.crowd,#log li.hours{border-color:var(--sky)}
 #log img{width:96px;border-radius:6px;display:block}
 #log b{display:block}#log small{color:var(--dim)}
 .lh{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
@@ -100,7 +100,13 @@ aside{display:grid;gap:16px;align-content:start}
 #faces li{display:grid;grid-template-columns:56px minmax(0,1fr) auto;gap:10px;align-items:center;background:#0a2540;border-radius:10px;padding:8px;border-left:4px solid var(--green)}
 #faces img{width:56px;height:56px;object-fit:cover;border-radius:50%}
 #faces button{min-height:36px;padding:0 12px;font-size:14px}
-#fmsg{min-height:22px;color:var(--amber);font-size:15px;margin:6px 0 0}
+#fmsg,#nmsg{min-height:22px;color:var(--amber);font-size:15px;margin:6px 0 0}
+.types{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 10px}
+.types .chk{min-height:40px;font-size:15px}
+#push{border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
+#push p{margin:4px 0 8px;color:var(--dim);font-size:15px}
+#push code{color:var(--ink);font-weight:600;font-size:16px}
+.nb{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 </style>
 <aside>
 <div class="card">
@@ -111,6 +117,28 @@ aside{display:grid;gap:16px;align-content:start}
 <label class="chk"><input id="cHrs" type="checkbox"> Alert on anyone during quiet hours</label>
 <div class="hrs"><input id="hFrom" type="time" aria-label="Quiet hours start"> to <input id="hTo" type="time" aria-label="Quiet hours end"></div>
 <label class="chk"><input id="cBeep" type="checkbox"> Beep on alert</label>
+</div>
+<div class="card">
+<h2>Notifications</h2>
+<p class="muted" style="margin-bottom:6px">Notify me about</p>
+<div class="types">
+<label class="chk"><input id="tUnknown" type="checkbox"> Unknown person</label>
+<label class="chk"><input id="tLoiter" type="checkbox"> Loitering</label>
+<label class="chk"><input id="tZone" type="checkbox"> Restricted zone</label>
+<label class="chk"><input id="tCrowd" type="checkbox"> Crowd</label>
+<label class="chk"><input id="tHours" type="checkbox"> Quiet hours</label>
+</div>
+<div class="row" style="margin-top:6px"><label for="rGap">At most one every</label><output id="oGap"></output><input id="rGap" type="range" min="10" max="300" step="10"></div>
+<label class="chk"><input id="nDev" type="checkbox"> Notification on this phone</label>
+<label class="chk"><input id="nVib" type="checkbox"> Vibrate</label>
+<div id="push">
+<label class="chk"><input id="nPush" type="checkbox"> Send to my other phone</label>
+<p>Install the free <b>ntfy</b> app on the phone that should receive alerts, tap +, and subscribe to this topic:</p>
+<code id="topic"></code>
+<label class="chk"><input id="nSnap" type="checkbox"> Include a snapshot photo</label>
+</div>
+<div class="nb"><button id="nTest" type="button">Send test alert</button><button id="nNew" type="button">New topic</button></div>
+<p id="nmsg" role="status"></p>
 </div>
 <div class="card">
 <h2>Familiar faces</h2>
@@ -136,7 +164,7 @@ const $=id=>document.getElementById(id);
 const tf=faceapi.tf;
 const vid=$('vid'),ov=$('ov'),ctx=ov.getContext('2d'),stage=$('stage');
 const REMOTE='https://cdn.jsdelivr.net/npm/node-red-contrib-tfjs-coco-ssd@1.0.6/models/coco-ssd/model.json';
-const S={fam:true,loit:30,crowd:4,conf:55,hrs:false,from:'22:00',to:'06:00',beep:false,zone:null};
+const S={tUnknown:false,tLoiter:true,tZone:true,tCrowd:true,tHours:true,gap:30,nDev:false,nVib:true,nPush:false,nSnap:true,topic:'',fam:true,loit:30,crowd:4,conf:55,hrs:false,from:'22:00',to:'06:00',beep:false,zone:null};
 try{Object.assign(S,JSON.parse(localStorage.getItem('spw')||'{}'))}catch(e){}
 const save=()=>{try{localStorage.setItem('spw',JSON.stringify(S))}catch(e){}};
 let model=null,running=false,paused=false,busy=false,tracks=[],nextId=1,alerts=0,events=[],lastCrowd=0,frames=0,fpsT=performance.now(),drawing=null,audio=null;
@@ -151,6 +179,54 @@ bind('hFrom','from',v=>v,false);bind('hTo','to',v=>v,false);
 $('cHrs').checked=S.hrs;$('cHrs').onchange=e=>{S.hrs=e.target.checked;save()};
 $('cFam').checked=S.fam;$('cFam').onchange=e=>{S.fam=e.target.checked;save()};
 $('cBeep').checked=S.beep;$('cBeep').onchange=e=>{S.beep=e.target.checked;save();if(S.beep&&!audio){try{audio=new AudioContext()}catch(_){}}};
+
+// ---- notifications ----
+const nmsg=t=>$('nmsg').textContent=t||'';
+if(!S.topic){S.topic='spw-'+Array.from(crypto.getRandomValues(new Uint8Array(6)),b=>b.toString(36).padStart(2,'0')).join('').slice(0,10);save()}
+$('topic').textContent=S.topic;
+bind('rGap','gap',v=>v<60?v+' s':(v/60).toFixed(v%60?1:0)+' min');
+const TYPES={unknown:'tUnknown',loiter:'tLoiter',zone:'tZone',crowd:'tCrowd',hours:'tHours'};
+for(const id of [...Object.values(TYPES),'nVib','nPush','nSnap']){$(id).checked=S[id];$(id).onchange=e=>{S[id]=e.target.checked;save()}}
+let swReg=null,lastNote=0;
+async function devReady(ask){
+  if(!('Notification' in window)||!('serviceWorker' in navigator))throw new Error('This browser cannot show notifications here.');
+  if(Notification.permission==='denied')throw new Error('Notifications are blocked. Allow them in Chrome site settings.');
+  if(Notification.permission==='default'&&ask&&await Notification.requestPermission()!=='granted')throw new Error('Notifications were not allowed.');
+  swReg=swReg||await navigator.serviceWorker.register('sw.js');await navigator.serviceWorker.ready;return swReg;
+}
+$('nDev').checked=S.nDev;
+$('nDev').onchange=async e=>{S.nDev=e.target.checked;save();nmsg('');if(S.nDev){try{await devReady(true);nmsg('Phone notifications are on.')}catch(err){S.nDev=false;e.target.checked=false;save();nmsg(err.message)}}};
+if(S.nDev)devReady(false).catch(()=>{});
+$('nNew').onclick=()=>{S.topic='';save();location.reload()};
+async function sendAlert(title,body,img){
+  const out=[];
+  if(S.nVib&&navigator.vibrate)navigator.vibrate([300,120,300]);
+  if(S.nDev){try{const r=await devReady(false);await r.showNotification(title,{body,image:img||undefined,tag:'spw',renotify:true,vibrate:[300,120,300]});out.push('phone')}catch(e){nmsg(e.message)}}
+  if(S.nPush){
+    const q=new URLSearchParams({title,message:body,priority:'high',tags:'rotating_light'});
+    try{
+      let res;
+      if(img&&S.nSnap){q.set('filename','alert.jpg');res=await fetch(`https://ntfy.sh/${encodeURIComponent(S.topic)}?${q}`,{method:'PUT',body:await (await fetch(img)).blob()})}
+      else res=await fetch(`https://ntfy.sh/${encodeURIComponent(S.topic)}?${q}`,{method:'POST',body})
+      if(!res.ok)throw new Error(res.status);out.push('other phone');
+    }catch(e){nmsg('Could not reach ntfy: check the internet connection.')}
+  }
+  return out;
+}
+function notify(ev){
+  if(!S[TYPES[ev.type]])return;
+  const now=Date.now();if(now-lastNote<S.gap*1000)return;lastNote=now;
+  sendAlert(ev.title,`${ev.detail} · ${ev.time}`,ev.img);
+}
+$('nTest').onclick=async()=>{
+  nmsg('Sending…');
+  let img=null;if(vid.videoWidth){const c=document.createElement('canvas');c.width=320;c.height=Math.round(vid.videoHeight*320/vid.videoWidth);c.getContext('2d').drawImage(vid,0,0,c.width,c.height);img=c.toDataURL('image/jpeg',0.7)}
+  const out=await sendAlert('Test alert','Suspicious person watch is set up correctly',img);
+  if(!$('nmsg').textContent.startsWith('Could')&&!$('nmsg').textContent.startsWith('Notif'))nmsg(out.length?'Sent to '+out.join(' and ')+'.':(S.nVib?'Vibrated. Turn on a notification option to get alerts.':'Turn on at least one option above.'));
+};
+let wake=null;
+async function keepAwake(){try{if('wakeLock' in navigator&&!wake){wake=await navigator.wakeLock.request('screen');wake.addEventListener('release',()=>wake=null)}}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&running)keepAwake()});
 
 // ---- familiar faces ----
 const FREMOTE='https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model';
@@ -279,6 +355,7 @@ function rules(now){
     const dwell=(now-t.first)/1000;t.state='ok';
     if(t.name&&S.fam){t.state='fam';continue}
     const who=t.name||`Unknown person #${t.id}`;
+    if(!t.name&&dwell>=4&&(!faceOK||!faces.length||t.fTry))fire(t,'unknown',`${who} seen`,faces.length?'Not a familiar face':'Person detected');
     if(dwell>=S.loit){t.state='loiter';fire(t,'loiter',`${who} loitering`,`In view for ${Math.round(dwell)} s`)}
     if(inZone(t.box)){t.state='zone';fire(t,'zone',`${who} entered restricted zone`,'Feet inside the marked area')}
     if(quiet())fire(t,'hours',`${who} seen during quiet hours`,`Quiet hours ${S.from}–${S.to}`);
@@ -298,7 +375,7 @@ function fire(t,type,title,detail){
   if(t){g.strokeStyle=type==='loiter'?'#ffc857':'#ff5c8a';g.lineWidth=3;g.strokeRect(t.box.x*k,t.box.y*k,t.box.w*k,t.box.h*k)}
   const ev={type,title,detail,time:new Date().toLocaleTimeString(),img:c.toDataURL('image/jpeg',0.7)};
   events.unshift(ev);if(events.length>100)events.pop();
-  renderLog();beep();
+  renderLog();beep();notify(ev);
 }
 function renderLog(){
   const ul=$('log');ul.textContent='';
@@ -342,7 +419,7 @@ async function loop(){
 function start(){
   $('empty').style.display='none';
   for(const b of ['pause','zoneBtn','zoneClr'])$(b).disabled=false;
-  tracks=[];if(!running){running=true;loop()}
+  tracks=[];keepAwake();if(!running){running=true;loop()}
 }
 
 // ---- sources ----
